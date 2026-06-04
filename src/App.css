@@ -172,14 +172,21 @@ button:disabled {
 .selectorBand {
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
   gap: 16px;
   margin: 18px 0;
   padding: 18px;
 }
 
+.searchArea {
+  display: grid;
+  width: min(680px, 100%);
+  gap: 10px;
+}
+
 .searchBox {
   display: flex;
-  width: min(560px, 100%);
+  width: 100%;
   gap: 10px;
 }
 
@@ -217,6 +224,81 @@ button:disabled {
 .searchBox button {
   color: #ffffff;
   background: var(--blue);
+}
+
+.searchBox button:disabled {
+  opacity: 0.62;
+  cursor: wait;
+}
+
+.searchResults {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: var(--card-soft);
+  border-radius: 18px;
+}
+
+.searchResultMeta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 900;
+}
+
+.searchResultMeta em {
+  flex: 0 0 auto;
+  font-style: normal;
+}
+
+.resultList {
+  display: grid;
+  max-height: 340px;
+  gap: 6px;
+  overflow-y: auto;
+}
+
+.resultList button {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(140px, 1.1fr) auto;
+  align-items: center;
+  min-height: 48px;
+  gap: 10px;
+  padding: 10px 12px;
+  color: #4e5968;
+  background: #ffffff;
+  border: 0;
+  border-radius: 14px;
+  text-align: left;
+}
+
+.resultList button.active {
+  color: #ffffff;
+  background: var(--blue);
+}
+
+.resultList strong,
+.resultList span,
+.resultList em {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resultList strong {
+  color: inherit;
+  font-size: 0.95rem;
+}
+
+.resultList span,
+.resultList em {
+  font-size: 0.82rem;
+  font-style: normal;
+  font-weight: 800;
+  opacity: 0.78;
 }
 
 .quickButtons {
@@ -1050,9 +1132,18 @@ dd,
     min-width: 0;
   }
 
+  .searchArea {
+    width: 100%;
+  }
+
   .searchBox {
     display: grid;
     grid-template-columns: 1fr auto;
+  }
+
+  .resultList button {
+    grid-template-columns: 1fr;
+    gap: 3px;
   }
 
   .infoGrid {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { defaultStockId, stockUniverse } from "./data/stockUniverse";
+import { stockUniverse } from "./data/stockUniverse";
 import {
   fetchDailyChart,
   fetchMarketIndex,
@@ -7,6 +7,7 @@ import {
   sourceName,
 } from "./services/financeApi";
 import { extractNewsKeywords, fetchRelatedNews } from "./services/newsApi";
+import { searchStocks } from "./services/stockSearchApi";
 import type {
   AlertItem,
   ChartRow,
@@ -95,13 +96,13 @@ function getSeverityClass(level: string) {
 
 function getSeverity(priceChangeRate: number, volumeChangeRate: number) {
   const move = Math.abs(priceChangeRate);
-  if (move >= 7 || volumeChangeRate >= 120) return "높음";
-  if (move >= 3 || volumeChangeRate >= 50) return "중간";
+  if (move >= 5 || volumeChangeRate >= 90) return "높음";
+  if (move >= 2 || volumeChangeRate >= 35) return "중간";
   return "낮음";
 }
 
 function getEventType(priceChangeRate: number, volumeChangeRate: number) {
-  if (volumeChangeRate >= 50 && Math.abs(priceChangeRate) < 3) return "거래량 급증";
+  if (volumeChangeRate >= 35 && Math.abs(priceChangeRate) < 2) return "거래량 급증";
   return priceChangeRate >= 0 ? "급등" : "급락";
 }
 
@@ -219,7 +220,7 @@ function createEvents(
         row,
         priceChangeRate,
         volumeChangeRate,
-        score: Math.abs(priceChangeRate) * 12 + Math.max(0, volumeChangeRate),
+        score: Math.abs(priceChangeRate) * 16 + Math.min(Math.max(0, volumeChangeRate), 180) * 0.7,
       };
     })
     .filter(Boolean) as Array<{
@@ -230,11 +231,11 @@ function createEvents(
   }>;
 
   const significant = candidates.filter(
-    (candidate) => Math.abs(candidate.priceChangeRate) >= 3 || candidate.volumeChangeRate >= 50,
+    (candidate) => Math.abs(candidate.priceChangeRate) >= 1.5 || candidate.volumeChangeRate >= 25,
   );
-  const selectedCandidates = (significant.length > 0 ? significant : candidates.sort((a, b) => b.score - a.score))
+  const selectedCandidates = (significant.length > 0 ? significant : [...candidates].sort((a, b) => b.score - a.score))
     .sort((a, b) => b.score - a.score)
-    .slice(0, 4)
+    .slice(0, 10)
     .sort((a, b) => a.row.rawDate.localeCompare(b.row.rawDate));
 
   return selectedCandidates.map((candidate) => ({
@@ -337,12 +338,16 @@ function createReport(meta: StockMeta, snapshot: StockSnapshot, chart: ChartRow[
   };
 }
 
+function getMarketIndexSymbol(meta: StockMeta) {
+  return meta.sector.includes("코스닥") || meta.sector.includes("KOSDAQ") ? "KOSDAQ" : "KOSPI";
+}
+
 async function buildStockRecord(meta: StockMeta): Promise<StockRecord> {
   const symbols = Array.from(new Set([meta.ticker, ...meta.competitors]));
   const [quotes, chart, marketIndex] = await Promise.all([
     fetchRealtimeQuotes(symbols),
     fetchDailyChart(meta.ticker),
-    fetchMarketIndex("KOSPI"),
+    fetchMarketIndex(getMarketIndexSymbol(meta)),
   ]);
   const mainQuote = quotes.find((quote) => quote.symbol === meta.ticker);
   const competitorMovements = meta.competitors
@@ -398,8 +403,12 @@ async function buildStockRecord(meta: StockMeta): Promise<StockRecord> {
 }
 
 function App() {
-  const [selectedStockId, setSelectedStockId] = useState(defaultStockId);
+  const [selectedMeta, setSelectedMeta] = useState<StockMeta>(stockUniverse[0]);
   const [query, setQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<StockMeta[]>([]);
+  const [searchResultCount, setSearchResultCount] = useState(0);
+  const [isSearchingStocks, setIsSearchingStocks] = useState(false);
+  const [searchMessage, setSearchMessage] = useState("");
   const [stockRecord, setStockRecord] = useState<StockRecord | null>(null);
   const [selectedEventId, setSelectedEventId] = useState("");
   const [activePanel, setActivePanel] = useState<"none" | "event" | "alerts" | "report" | "graph">("none");
@@ -408,11 +417,6 @@ function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
   const [lastFetchedAt, setLastFetchedAt] = useState("");
-
-  const selectedMeta = useMemo(
-    () => stockUniverse.find((stock) => stock.id === selectedStockId) ?? stockUniverse[0],
-    [selectedStockId],
-  );
 
   const selectedEvent = useMemo(() => {
     if (!stockRecord) return null;
@@ -465,19 +469,45 @@ function App() {
     };
   }, []);
 
-  function handleSearch() {
-    const keyword = query.trim().toLowerCase();
+  function selectStock(stock: StockMeta) {
+    const isSameStock = stock.ticker === selectedMeta.ticker;
+
+    setSelectedMeta(stock);
+    setQuery(stock.name);
+    setSearchResults([]);
+    setSearchResultCount(0);
+    setSearchMessage("");
+    if (isSameStock) {
+      setRefreshKey((current) => current + 1);
+    } else {
+      setStockRecord(null);
+    }
+    setSelectedEventId("");
+    setSecondsLeft(refreshSeconds);
+    setActivePanel("none");
+  }
+
+  async function handleSearch() {
+    const keyword = query.trim();
     if (!keyword) return;
 
-    const matchedStock = stockUniverse.find((stock) => {
-      const name = stock.name.toLowerCase();
-      return name.includes(keyword) || stock.ticker.includes(keyword);
-    });
+    setIsSearchingStocks(true);
+    setSearchMessage("");
+    setSearchResults([]);
 
-    if (matchedStock) {
-      setSelectedStockId(matchedStock.id);
-      setSecondsLeft(refreshSeconds);
-      setActivePanel("none");
+    try {
+      const result = await searchStocks(keyword);
+      setSearchResults(result.items);
+      setSearchResultCount(result.totalMatches);
+      setSearchMessage(
+        result.totalMatches > 0
+          ? `${result.source}에서 ${result.totalMatches}개 종목을 찾았습니다.`
+          : "실제 상장 종목 목록에서 검색 결과가 없습니다.",
+      );
+    } catch (error) {
+      setSearchMessage(`종목 검색 데이터를 불러오지 못했습니다. ${String(error)}`);
+    } finally {
+      setIsSearchingStocks(false);
     }
   }
 
@@ -513,19 +543,51 @@ function App() {
       </section>
 
       <section className="selectorBand" aria-label="종목 검색">
-        <div className="searchBox">
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") handleSearch();
-            }}
-            placeholder="종목명을 입력하세요. 예: 삼성전자"
-            aria-label="종목명 검색"
-          />
-          <button type="button" onClick={handleSearch}>
-            조회
-          </button>
+        <div className="searchArea">
+          <div className="searchBox">
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void handleSearch();
+              }}
+              placeholder="종목명 또는 코드 검색. 예: 삼성, 005930"
+              aria-label="종목명 또는 종목코드 검색"
+            />
+            <button type="button" onClick={() => void handleSearch()} disabled={isSearchingStocks}>
+              {isSearchingStocks ? "검색중" : "조회"}
+            </button>
+          </div>
+
+          {searchMessage || searchResults.length > 0 || isSearchingStocks ? (
+            <div className="searchResults" aria-live="polite">
+              <div className="searchResultMeta">
+                <span>{isSearchingStocks ? "상장 종목 목록을 읽는 중입니다." : searchMessage}</span>
+                {searchResultCount > searchResults.length ? (
+                  <em>상위 {searchResults.length}개 표시</em>
+                ) : null}
+              </div>
+
+              {searchResults.length > 0 ? (
+                <div className="resultList">
+                  {searchResults.map((stock) => (
+                    <button
+                      key={stock.ticker}
+                      type="button"
+                      className={stock.ticker === selectedMeta.ticker ? "active" : ""}
+                      onClick={() => selectStock(stock)}
+                    >
+                      <strong>{stock.name}</strong>
+                      <span>
+                        {stock.ticker} · {stock.sector}
+                      </span>
+                      {stock.marketCap ? <em>{stock.marketCap}</em> : null}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         <div className="quickButtons" aria-label="빠른 종목 선택">
@@ -533,12 +595,10 @@ function App() {
             <button
               key={stock.id}
               type="button"
-              className={stock.id === selectedMeta.id ? "active" : ""}
-              aria-pressed={stock.id === selectedMeta.id}
+              className={stock.ticker === selectedMeta.ticker ? "active" : ""}
+              aria-pressed={stock.ticker === selectedMeta.ticker}
               onClick={() => {
-                setSelectedStockId(stock.id);
-                setSecondsLeft(refreshSeconds);
-                setActivePanel("none");
+                selectStock(stock);
               }}
             >
               {stock.name}
@@ -555,6 +615,7 @@ function App() {
           <div className="dataSourceBar">
             <span>{sourceName}</span>
             <span>{lastFetchedAt || "조회 중"}</span>
+            <span>급등락 후보 {stockRecord.events.length}개 표시</span>
             <span>이벤트 클릭 시 뉴스 후보 연결</span>
           </div>
 
@@ -876,9 +937,11 @@ function PriceChart({
                 <title>
                   {point.date} {event?.eventType ?? "이벤트"} · 가격 {formatPercent(point.changeRate)}
                 </title>
-                <text x={x} y={y - 22} textAnchor="middle" className="eventLabel">
-                  {event?.eventType}
-                </text>
+                {selected ? (
+                  <text x={x} y={y - 22} textAnchor="middle" className="eventLabel">
+                    {event?.eventType}
+                  </text>
+                ) : null}
               </g>
             );
           })}

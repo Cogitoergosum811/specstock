@@ -20,6 +20,11 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/google-news/, ""),
       },
+      "/naver-market": {
+        target: "https://m.stock.naver.com",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/naver-market/, ""),
+      },
     },
   },
 });
